@@ -106,6 +106,8 @@ export interface CommentDoc {
   title?: string;
   /** 评论内容（已消毒 HTML） */
   comment?: string;
+  /** 评论 Markdown 原文（管理端编辑用；历史数据可能缺失） */
+  markdown?: string;
   /** 父评论 id（直接上级；顶级评论为空） */
   pid?: string | null;
   /** 根评论 id（回复目标主题；顶级评论为空 → 查询顶级评论用 ABSENT） */
@@ -156,6 +158,7 @@ export type SortSpec = Record<string, 1 | -1>;
  * 1.x commentGet 的「多读 1 条判断 more」属于 handler 层逻辑，组合本选项实现）。
  */
 export interface QueryOptions {
+  publicKeyword?: string;
   /** 排序（不传 = 实现默认序；Mongo 为自然序） */
   sort?: SortSpec;
   /** 跳过条数（分页起点，1.x skip = per * (page - 1)） */

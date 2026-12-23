@@ -1,0 +1,14 @@
+name = "twikoo"
+main = "packages/server-cloudflare/dist/index.js"
+compatibility_date = "2026-09-23"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "twikoo"
+database_id = "654acbc0-f3b0-446d-bc42-7899c011c43d"
+
+[[routes]]
+pattern = "comments.kyxie.me"
+custom_domain = true

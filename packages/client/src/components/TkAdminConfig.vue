@@ -452,6 +452,12 @@ function createSettings(): SettingGroup[] {
           ph: `${EXAMPLE()}true`,
           value: "",
         },
+        {
+          key: "SHOW_TOTAL_COUNT",
+          desc: t("ADMIN_CONFIG_ITEM_SHOW_TOTAL_COUNT"),
+          ph: `${EXAMPLE()}true`,
+          value: "",
+        },
       ],
     },
     {
@@ -645,6 +651,13 @@ function createSettings(): SettingGroup[] {
           key: "CAP_API_ENDPOINT",
           desc: t("ADMIN_CONFIG_ITEM_CAP_API_ENDPOINT"),
           ph: `${EXAMPLE()}https://cap.example.com/d9256640cb53/（留空=内嵌，无需外部服务）`,
+          value: "",
+          showIf: showCaptchaProvider("Cap"),
+        },
+        {
+          key: "CAP_WASM_URL",
+          desc: t("ADMIN_CONFIG_ITEM_CAP_WASM_URL"),
+          ph: `${EXAMPLE()}https://cdn.example.com/cap/cap_wasm_bg.wasm`,
           value: "",
           showIf: showCaptchaProvider("Cap"),
         },

@@ -4,7 +4,7 @@
  *
  * 语义要点：
  * - 评论以**整表 JSON** 存于单键 `comments:all`（进程内缓存读放大消除，
- *   1.x commentsCache 语义）；配置 `config:main`；计数器
+ *   1.x commentsCache 语义）；配置兼容旧键 `config:main`，增量保存至 `config:field:*`；计数器
  *   `counter:${encodeURIComponent(url)}`（1.x key 设计逐字对齐）；
  * - **变更（增/改/删）一律先回源取最新整表再写回**（见 `mutate`）：
  *   本类在 serverless 下是「一请求一实例」，缓存只对本请求有效，基于陈旧缓存
@@ -18,6 +18,7 @@
  *   公共库不感知平台 SDK——单测用内存 fake 即可覆盖。
  */
 import { randomUUID } from "node:crypto";
+import { commentMatchesKeyword } from "./comment-keyword";
 import { ABSENT, GT, LT, NOT } from "../ports/database";
 import type {
   CommentDoc,
@@ -64,6 +65,9 @@ const COMMENTS_KEY = "comments:all";
 
 /** 配置键（1.x 对齐） */
 const CONFIG_KEY = "config:main";
+
+/** 新配置按字段分键，旧单键仅作读取兼容 */
+const CONFIG_FIELD_PREFIX = "config:field:";
 
 /** 计数键前缀（1.x key 设计逐字对齐；导出按键前缀枚举） */
 const COUNTER_KEY_PREFIX = "counter:";
@@ -122,10 +126,17 @@ function matchCondition(doc: CommentDoc, key: string, expected: unknown): boolea
  * @param query 语义查询对象
  * @returns 匹配评论
  */
-function filterComments(comments: CommentDoc[], query: SemanticQuery): CommentDoc[] {
-  if (!Object.keys(query).length) return comments;
-  return comments.filter((comment) =>
-    Object.entries(query).every(([key, value]) => matchCondition(comment, key, value)),
+function filterComments(
+  comments: CommentDoc[],
+  query: SemanticQuery,
+  keyword?: string,
+): CommentDoc[] {
+  const conditions = Object.entries(query);
+  if (!conditions.length && !keyword) return comments;
+  return comments.filter(
+    (comment) =>
+      conditions.every(([key, value]) => matchCondition(comment, key, value)) &&
+      (!keyword || commentMatchesKeyword(comment, keyword)),
   );
 }
 
@@ -193,7 +204,7 @@ export class BlobKvDatabase implements Database {
 
   /** 评论：语义查询 + 排序/分页（JS 层实现；1.x 无 options，2.0 端口统一后补齐） */
   async getComments(query: SemanticQuery, options?: QueryOptions): Promise<CommentDoc[]> {
-    const matched = filterComments(await this.getAllComments(), query);
+    const matched = filterComments(await this.getAllComments(), query, options?.publicKeyword);
     if (!options) return matched;
     let result = [...matched];
     if (options.sort) {
@@ -301,16 +312,32 @@ export class BlobKvDatabase implements Database {
     return doc;
   }
 
-  /** 配置：读取（缺失 key 返回 null，不抛错；pipeline 侧降级空配置） */
+  /** 配置：以旧版单键配置为底，再叠加按字段保存的值（空串也覆盖旧值）。 */
   async getConfig(): Promise<ConfigData | null> {
-    const config = await this.store.get(CONFIG_KEY, { type: "json" });
-    return (config as ConfigData) ?? null;
+    const [legacy, { blobs }] = await Promise.all([
+      this.store.get(CONFIG_KEY, { type: "json" }) as Promise<ConfigData | null>,
+      this.store.list({ prefix: CONFIG_FIELD_PREFIX }),
+    ]);
+    if (!blobs.length) return legacy ?? null;
+    const fields = await Promise.all(
+      blobs.map(async ({ key }) => {
+        const field = decodeURIComponent(key.slice(CONFIG_FIELD_PREFIX.length));
+        const value = await this.store.get(key, { type: "json" });
+        // 列举到了却读不到时不能当作未配置（尤其是 ADMIN_PASS）；交由管线按读失败处理。
+        if (value == null) throw new Error(`配置字段读取失败：${field}`);
+        return [field, value as ConfigData[string]] as const;
+      }),
+    );
+    return { ...legacy, ...Object.fromEntries(fields) };
   }
 
-  /** 配置：保存（合并语义：1.x `{ ...current, ...newConfig }` 逐字对齐） */
+  /** 配置：按字段独立写键，避免不同请求覆盖无关配置。 */
   async saveConfig(config: ConfigData): Promise<void> {
-    const current = (await this.getConfig()) ?? {};
-    await this.store.setJSON(CONFIG_KEY, { ...current, ...config });
+    await Promise.all(
+      Object.entries(config).map(([field, value]) =>
+        this.store.setJSON(CONFIG_FIELD_PREFIX + encodeURIComponent(field), value),
+      ),
+    );
   }
 
   /** 验证码：按 key 读取（缺失返回 null） */

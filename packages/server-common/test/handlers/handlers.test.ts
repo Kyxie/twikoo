@@ -1,5 +1,5 @@
 /**
- * 25 事件 handler 全量测试。
+ * 26 事件 handler 全量测试。
  *
  * 每个 handler 至少 1 happy + 1 failure 用例；重依赖经 setCustomLibs /
  * setLibImporter 替身注入（无真实密钥、无真实网络—— 停机协议不触发）。
@@ -180,6 +180,18 @@ describe("COMMENT_GET / COMMENT_GET_FOR_ADMIN", () => {
     expect(res.body.data as unknown[]).toHaveLength(1);
   });
 
+  it("admin happy：历史评论补全 Markdown，普通 COMMENT_GET 不执行转换（#390）", async () => {
+    await seed({ nick: "历史评论", comment: "<p>你好<b>世界</b></p>" });
+    const admin = await postAdmin({ event: "COMMENT_GET_FOR_ADMIN", per: 10, page: 1 });
+    expect(admin.body.code).toBe(0);
+    const adminData = admin.body.data as Array<{ markdown?: string }>;
+    expect(adminData[0].markdown).toBe("你好**世界**");
+    // 前台读取不下发 Markdown 原文，也不触发 turndown
+    const visitor = await post({ event: "COMMENT_GET", url: "/post/1" });
+    const visitorData = visitor.body.data as Array<{ markdown?: string }>;
+    expect(visitorData[0].markdown).toBeUndefined();
+  });
+
   it("admin failure：未登录 → NEED_LOGIN", async () => {
     const res = await post({ event: "COMMENT_GET_FOR_ADMIN", per: 10, page: 1 });
     expect(res.body.code).toBe(1024);
@@ -194,6 +206,19 @@ describe("COMMENT_SET_FOR_ADMIN / COMMENT_DELETE_FOR_ADMIN", () => {
     const doc = await adapters.database.getComment(id);
     expect(doc?.nick).toBe("新名");
     expect(doc?.updated).toBeGreaterThan(1700000000000);
+  });
+
+  it("admin happy：保存编辑同时写入 HTML 与 Markdown 原文（#390）", async () => {
+    const id = await seed({ comment: "<p>旧内容</p>", markdown: "旧内容" });
+    const res = await postAdmin({
+      event: "COMMENT_SET_FOR_ADMIN",
+      id,
+      set: { comment: "<p><strong>新内容</strong></p>", markdown: "**新内容**" },
+    });
+    expect(res.body.code).toBe(0);
+    const doc = await adapters.database.getComment(id);
+    expect(doc?.comment).toBe("<p><strong>新内容</strong></p>");
+    expect(doc?.markdown).toBe("**新内容**");
   });
 
   it("failure：未登录修改 → NEED_LOGIN", async () => {
@@ -309,6 +334,7 @@ describe("COMMENT_SUBMIT（含 postSubmit 副作用链）", () => {
       title: "测试文章",
       ua: "Mozilla/5.0",
       comment: "<p>留言<b>加粗</b></p>",
+      markdown: "留言**加粗**",
     });
     expect(res.body.code).toBe(0);
     expect(typeof res.body.id).toBe("string");
@@ -317,6 +343,7 @@ describe("COMMENT_SUBMIT（含 postSubmit 副作用链）", () => {
     expect(all[0].title).toBe("测试文章");
     expect(all[0].isSpam).toBe(false);
     expect(all[0].uid).toBe(res.body.accessToken);
+    expect(all[0].markdown).toBe("留言**加粗**");
   });
 
   it("failure：缺 ua → 参数不合法", async () => {
@@ -330,6 +357,17 @@ describe("COMMENT_SUBMIT（含 postSubmit 副作用链）", () => {
       url: "/p/1",
       ua: "UA",
       comment: "x".repeat(600),
+    });
+    expect(res.body.message).toBe("评论内容过长");
+  });
+
+  it("failure：超长 Markdown 原文 → 评论内容过长（#390）", async () => {
+    const res = await post({
+      event: "COMMENT_SUBMIT",
+      url: "/p/1",
+      ua: "UA",
+      comment: "短正文",
+      markdown: "x".repeat(6000),
     });
     expect(res.body.message).toBe("评论内容过长");
   });
@@ -482,6 +520,42 @@ describe("COUNTER_GET / GET_COMMENTS_COUNT / GET_RECENT_COMMENTS", () => {
   });
 });
 
+describe("GET_TOTAL_COMMENTS_COUNT", () => {
+  it("failure：SHOW_TOTAL_COUNT 缺省关闭 → FAIL 且不带 data", async () => {
+    await seed({});
+    const res = await post({ event: "GET_TOTAL_COMMENTS_COUNT" });
+    expect(res.body.code).toBe(RES_CODE.FAIL);
+    expect(res.body.message).toBe("全站评论总数接口未开启");
+    expect(res.body).not.toHaveProperty("data");
+    // 只有字符串 "true" 才算开启
+    await adapters.database.saveConfig({ SHOW_TOTAL_COUNT: "false" });
+    const off = await post({ event: "GET_TOTAL_COMMENTS_COUNT" });
+    expect(off.body.code).toBe(RES_CODE.FAIL);
+    expect(off.body).not.toHaveProperty("data");
+  });
+
+  it("happy：开启后跨页面统计，不含回复；垃圾不计", async () => {
+    await adapters.database.saveConfig({ SHOW_TOTAL_COUNT: "true" });
+    const id = await seed({ url: "/post/1" });
+    await seed({ url: "/post/2" });
+    await seed({ url: "/post/2", rid: id });
+    await seed({ url: "/post/3", isSpam: true });
+    const res = await post({ event: "GET_TOTAL_COMMENTS_COUNT" });
+    expect(res.body.code).toBe(RES_CODE.SUCCESS);
+    expect(res.body.data).toBe(2);
+  });
+
+  it("happy：includeReply 时计入回复（垃圾回复仍不计）", async () => {
+    await adapters.database.saveConfig({ SHOW_TOTAL_COUNT: "true" });
+    const id = await seed({ url: "/post/1" });
+    await seed({ url: "/post/1", rid: id });
+    await seed({ url: "/post/1", rid: id, isSpam: true });
+    const res = await post({ event: "GET_TOTAL_COMMENTS_COUNT", includeReply: true });
+    expect(res.body.code).toBe(RES_CODE.SUCCESS);
+    expect(res.body.data).toBe(2);
+  });
+});
+
 describe("SET_PASSWORD / GET_PASSWORD_STATUS / LOGIN", () => {
   it("happy：设置密码 → 状态为已设置 → 正确密码登录 → 错误密码 PASS_NOT_MATCH", async () => {
     // 先清掉预置密码验证「无密码可直接设置」
@@ -515,6 +589,25 @@ describe("GET_CONFIG / GET_CONFIG_FOR_ADMIN / SET_CONFIG", () => {
     expect((res.body.config as Record<string, unknown>).SITE_NAME).toBe("测试站");
     expect(JSON.stringify(res.body.config)).not.toContain("secret");
     expect((res.body.config as Record<string, unknown>).SHOW_IMAGE).toBe("true");
+  });
+
+  it("Cap：保存 WASM 地址后仅对 Cap 公开；清空后不再下发", async () => {
+    const url = "https://cdn.example.com/cap_wasm_bg.wasm";
+    const saved = await postAdmin({
+      event: "SET_CONFIG",
+      config: { CAPTCHA_PROVIDER: "Cap", CAP_WASM_URL: ` ${url} ` },
+    });
+    expect(saved.body.code).toBe(0);
+    expect((await post({ event: "GET_CONFIG" })).body.config).toMatchObject({
+      CAP_BUILTIN: true,
+      CAP_WASM_URL: url,
+    });
+    await postAdmin({ event: "SET_CONFIG", config: { CAPTCHA_PROVIDER: "Geetest" } });
+    expect((await post({ event: "GET_CONFIG" })).body.config).not.toHaveProperty("CAP_WASM_URL");
+    await postAdmin({ event: "SET_CONFIG", config: { CAPTCHA_PROVIDER: "Cap", CAP_WASM_URL: "" } });
+    expect((await post({ event: "GET_CONFIG" })).body.config).not.toHaveProperty("CAP_WASM_URL");
+    const invalid = await postAdmin({ event: "SET_CONFIG", config: { CAP_WASM_URL: "not a URL" } });
+    expect(invalid.body.code).toBe(RES_CODE.FAIL);
   });
 
   it("admin happy/failure：全量配置摘除 CREDENTIALS；未登录 NEED_LOGIN", async () => {
