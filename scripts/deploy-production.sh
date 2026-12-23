@@ -5,16 +5,20 @@ set -euo pipefail
 check_release() {
   local refs
   refs="$(git ls-remote origin refs/heads/main 'refs/tags/v*.*.*')" || exit 1
-  if ! awk -v sha="$WORKERS_CI_COMMIT_SHA" '
+  local current
+  current="$(awk -v sha="$WORKERS_CI_COMMIT_SHA" '
     $1 == sha && $2 == "refs/heads/main" { head = 1 }
-    $1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ { tag = 1 }
-    END { exit !(head && tag) }
-  ' <<< "$refs"; then
+    $1 == sha && $2 ~ /^refs\/tags\/v[0-9]+\.[0-9]+\.[0-9]+$/ { tag = substr($2, 11) }
+    END { if (head && tag) print tag }
+  ' <<< "$refs")"
+  if [[ -z "$current" || ( -n "$version" && "$current" != "$version" ) ]]; then
     echo 'No release tag on this revision at the tip of main. Skipping deployment.'
     exit 0
   fi
+  version="$current"
 }
 
+version=
 if [[ $# == 0 ]]; then
   if [[ "${WORKERS_CI:-}" != 1 || "${WORKERS_CI_BRANCH:-}" != main ||
         ! "${WORKERS_CI_COMMIT_SHA:-}" =~ ^[a-f0-9]{40}$ ||
@@ -35,6 +39,7 @@ pnpm -r "${targets[@]}" run typecheck
 pnpm exec vitest run --project twikoo --project @twikoojs/shared \
   --project @twikoojs/common --project @twikoojs/cloudflare \
   --exclude '**/mongo.test.ts' --exclude '**/mongo-contract.test.ts' --maxWorkers=2
+node scripts/client-assets.mjs "${version:-v0.0.0}"
 wrangler=(pnpm dlx wrangler@4.140.0 deploy --config wrangler.toml)
 "${wrangler[@]}" --dry-run
 if [[ $# == 0 ]]; then

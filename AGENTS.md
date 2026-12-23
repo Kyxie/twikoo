@@ -233,26 +233,9 @@ flowchart LR
   加了也只有零行为变化。
 - **私有包必须 `private: true`**。只靠「约定不发布」不够 —— 从包目录里 `npm publish` 仍能发出去。
 
-### 发布流程（`publish.yml`）
+### Fork releases
 
-1. **在 GitHub 网页创建 Release**（tag 即版本号；勾选 pre-release → npm `beta` dist-tag、Docker `beta` 通道 tag）
-2. `release: published` 触发 `publish.yml`：版本格式 → 所有包基线 → **单调性**（新版本必须大于已发布的最高同线版本）→ 未发布过
-3. `publish`（无需按依赖关系分批），随后 `verify` 确认所有包**版本可见且 tarball 可下载**（两者是 npm 上不同的 CDN 对象，传播不同步，只查版本可见挡不住 Docker 的 `npm install` 404）
-4. `publish-docker`（通道 tag 与 npm dist-tag 同源：预发布推 `imaegoo/twikoo:beta`、正式版推 `:latest`，两种情况都另推精确版本号 tag；**`arm32v7` 只在正式版发布**）
-5. `publish-pkg`（SEA 产物用 `gh release upload` 挂到**已有** Release）
-6. 发布脚本：`scripts/release-set-version.mjs`（基线校验 / 覆写）、`release-version-check.mjs`（单调性 / 未发布过）、`verify-npm.mjs`（可见性 gate）
-
-> npm 侧走 **OIDC 信任发布**（不使用 npm token），但每个包须先在 npmjs.com 上配好 Trusted Publisher
-> Docker 推送需要 `DOCKER_USERNAME` / `DOCKER_PASSWORD`，**预发布与正式版都会用到**
-
-### 文档站发布（`docs.yml`）
-
-push 到 `main` 且改动 `docs/**`、或 Release published、或手动触发 → VitePress 构建 → `imaegoo/vuepress-deploy` 推 `gh-pages`。
-
-### Docker / pkg
-
-- `Dockerfile`：装 npm 上已发布的 `tkserver@<版本>`（publish.yml 的 docker job 用 `TWIKOO_VERSION` build-arg 传入），运行 `/app/node_modules/.bin/tkserver`，`TWIKOO_DATA=/app/data`
-- `packages/pkg`：tsdown + SEA，`exe.targets[].nodeVersion` 必须写**完整的 `x.y.z`**（目标运行时 = 仓库基线；写主版本会被 `@tsdown/exe` 拒绝）；**构建宿主需 Node ≥ 25.7**
+Follow [CLOUDFLARE.md](CLOUDFLARE.md) for this fork. Workers Builds deploys the API and browser assets together. Keep upstream GitHub workflows out of this fork when merging updates.
 
 ## 测试
 

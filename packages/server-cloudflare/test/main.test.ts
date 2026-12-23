@@ -361,3 +361,9 @@ describe("薄适配器 · 端到端", () => {
     expect(body.code).not.toBe(0);
   });
 });
+
+it("returns an uncached 404 for expired client assets without touching D1", async () => {
+  const response = await worker.fetch(new Request(ENDPOINT + "client/v0.0.1/twikoo.min.js"), {});
+  expect(response.status).toBe(404);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+});

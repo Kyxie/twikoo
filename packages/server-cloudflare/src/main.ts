@@ -312,6 +312,10 @@ export default {
    * @returns Workers 响应
    */
   fetch(request: Request, env: CloudflareEnvLike, executionCtx?: ExecutionContextLike) {
+    // Static asset misses must never enter the comment dispatcher.
+    if (new URL(request.url).pathname.startsWith("/client/")) {
+      return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
+    }
     defaultHandler ??= createCloudflareFunc();
     return defaultHandler(request, env, executionCtx);
   },
